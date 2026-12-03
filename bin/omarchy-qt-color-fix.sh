@@ -75,7 +75,10 @@ qt_problematic() {
 # ¿El archivo tiene alguna línea con `Color.` que no sea un acceso ya
 # cualificado `C.Color.`?
 line_unqualified() {
-  awk '/Color\./ && $0 !~ /C\.Color\./ { found=1 } END { exit !found }' "$1"
+  # Match bare `Color.` only: not `C.Color.`, `Commons.Color.` or any
+  # other `.Color.` access. The previous check treated `Commons.Color.` as
+  # unqualified, so every update looked dirty and created another backup.
+  grep -qE '(^|[^.[:alnum:]_])Color\.' "$1"
 }
 
 # Lista (una por línea) de archivos .qml del dir con `Color.` sin cualificar.
@@ -84,7 +87,7 @@ has_unqualified_color() {
   [ -d "$dir" ] || return 0
   while IFS= read -r f; do
     if line_unqualified "$f"; then echo "$f"; fi
-  done < <(grep -rlE '\bColor\.' "$dir" --include=*.qml 2>/dev/null || true)
+  done < <(grep -rlE '(^|[^.[:alnum:]_])Color\.' "$dir" --include=*.qml 2>/dev/null || true)
 }
 
 find_plugin_dirs() {
