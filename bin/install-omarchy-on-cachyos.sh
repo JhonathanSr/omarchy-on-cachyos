@@ -661,12 +661,33 @@ install_v4() {
         skip "omarchy-provision-user no existe en esta versión"
     fi
 
-    # Los configs de usuario vienen en /etc/skel: copiarlos a la home actual
+    # Los configs de usuario vienen en /etc/skel: copiar solo archivos que
+    # falten. No usar cp -an sobre el directorio completo: si el usuario ya
+    # tiene ~/.config/nvim como symlink (Coffee-Dots), cp falla al intentar
+    # reemplazar un symlink por un directorio.
     if [ -d /etc/skel ]; then
-        msg "Copiando /etc/skel a $USER_HOME…"
-        # -n: do not overwrite an existing user file on a re-run.
-        as_user "$OMARCHY_USER_NAME" cp -an /etc/skel/. "$USER_HOME/" \
-            || aviso "no se pudo copiar /etc/skel"
+        msg "Copiando /etc/skel a $USER_HOME (solo archivos faltantes)…"
+        local src rel dst skip prefix part
+        local -a parts=()
+        while IFS= read -r src; do
+            rel="${src#/etc/skel/}"
+            dst="$USER_HOME/$rel"
+            skip=0
+            prefix="$USER_HOME"
+            IFS='/' read -r -a parts <<< "$rel"
+            for part in "${parts[@]}"; do
+                prefix="$prefix/$part"
+                if [ -L "$prefix" ]; then
+                    skip=1
+                    break
+                fi
+            done
+            [ "$skip" = "1" ] && continue
+            [ -e "$dst" ] && continue
+            as_user "$OMARCHY_USER_NAME" mkdir -p "$(dirname "$dst")"
+            as_user "$OMARCHY_USER_NAME" cp -a "$src" "$dst" \
+                || aviso "no se pudo copiar $rel"
+        done < <(find /etc/skel -type f)
     fi
 
     # Neutralizar la migración rota de omarchy-hyprland-titlebars (1791403310.sh):
