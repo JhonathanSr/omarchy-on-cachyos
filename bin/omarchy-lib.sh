@@ -408,6 +408,7 @@ filter_base_packages() {
     sed -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' \
         | grep -vE '^[[:space:]]*$' \
         | sed -e '/^tldr$/d' \
+              -e '/^vi$/d' \
               -e 's/^nvim$/neovim/' \
               -e 's/^quickshell-git$/quickshell/' \
               -e '/^omarchy-hyprland-titlebars$/d'
