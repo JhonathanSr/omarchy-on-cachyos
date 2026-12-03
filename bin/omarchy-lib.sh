@@ -28,6 +28,11 @@ sudo_init() {
         return 0
     fi
     command -v sudo >/dev/null 2>&1 || die "sudo no está instalado"
+    # Unattended installs often run with NOPASSWD. `sudo -v` still prompts for
+    # a password in that case, so skip it when a non-interactive command works.
+    if sudo -n true 2>/dev/null; then
+        return 0
+    fi
     sudo -v || die "no se pudo obtener sudo"
     ( while sleep 50; do sudo -n true 2>/dev/null || exit 0; done ) &
     SUDO_KEEPALIVE_PID=$!
