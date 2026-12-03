@@ -134,6 +134,9 @@ install_limine_guard() {
 
     as_root mkdir -p /etc/default || return 0
     if [ -f "$LIMINE_DEFAULT" ]; then
+        as_root cp -a "$LIMINE_DEFAULT" "$LIMINE_DEFAULT.bak.$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+    fi
+    if [ -f "$LIMINE_DEFAULT" ]; then
         printf '\n%s\nTARGET_OS_NAME="%s"\nENABLE_UKI=no\nBOOT_ORDER="%s"\n' \
             "$LIMINE_SECTION" "$os_name" "$boot_order" \
             | as_root tee -a "$LIMINE_DEFAULT" >/dev/null \

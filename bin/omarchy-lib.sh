@@ -61,6 +61,14 @@ as_user() {
     sudo -u "$user" "$@"
 }
 
+# Backup a system file before modifying it. Returns 0 when there is nothing
+# to back up (absent) or the copy succeeded.
+backup_file() {
+    local file="$1"
+    [ -e "$file" ] || return 0
+    as_root cp -a "$file" "$file.bak.$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+}
+
 # --- pacman ------------------------------------------------------------------
 # --ask 4 responde "sí" a "¿reemplazar el paquete en conflicto?": CachyOS y el
 # repo de omarchy empaquetan lo mismo (p. ej. power-profiles-daemon vs
@@ -371,6 +379,25 @@ detect_bootloader() {
     fi
 }
 
+# True when the root filesystem sits on LUKS/dm-crypt. Autologin is only safe
+# when the disk is encrypted; otherwise it hands out a session on power-on.
+root_is_encrypted() {
+    local src name
+    if [ -e /dev/mapper/root ] && cryptsetup status root >/dev/null 2>&1; then
+        return 0
+    fi
+    src="$(findmnt -no SOURCE / 2>/dev/null || true)"
+    case "$src" in
+        /dev/mapper/*)
+            name="$(basename "$src")"
+            cryptsetup status "$name" >/dev/null 2>&1 && return 0
+            ;;
+        /dev/dm-*) return 0 ;;
+    esac
+    grep -qE '^[^#].*(root|luks)' /etc/crypttab 2>/dev/null && return 0
+    return 1
+}
+
 # --- Paquetes base de Omarchy ------------------------------------------------
 # Filtros para CachyOS sobre install/omarchy-base.packages (stdin -> stdout):
 #   tldr                      -> CachyOS trae tealdeer
@@ -613,28 +640,63 @@ preflight_report() {
 
 # --- Omarchy repo ------------------------------------------------------------
 OMARCHY_KEY="F0134EE680CAC571"
+OMARCHY_KEY_FPR="40DFB630FF42BCFFB047046CF0134EE680CAC571"
+OMARCHY_SIGLEVEL="Required DatabaseOptional"
 
 omarchy_repo_ready() {
     repo_enabled omarchy && pacman -Si omarchy >/dev/null 2>&1
 }
 
+omarchy_key_fingerprint() {
+    as_root pacman-key --finger "$OMARCHY_KEY" 2>/dev/null \
+        | sed -n '/^pub/{n;s/[^0-9A-F]//g;p;q}'
+}
+
 ensure_omarchy_repo() {
+    local fpr conf tmp
     if ! pacman-key --list-keys "$OMARCHY_KEY" >/dev/null 2>&1; then
         msg "Importando la llave del repo de Omarchy ($OMARCHY_KEY)…"
         as_root pacman-key --recv-keys "$OMARCHY_KEY" \
-            || aviso "no se pudo descargar la llave (¿keyserver caído?)"
-        as_root pacman-key --lsign-key "$OMARCHY_KEY" \
-            || aviso "no se pudo firmar localmente la llave"
+            || die "no se pudo descargar la llave de Omarchy (¿keyserver caído?)"
     else
         skip "llave de Omarchy ya presente"
     fi
 
-    if repo_enabled omarchy; then
-        skip "repo [omarchy] ya está en $(pacman_conf_file)"
-    else
-        msg "Agregando el repo [omarchy] a $(pacman_conf_file)…"
-        printf '\n[omarchy]\nSigLevel = Optional TrustedOnly\nServer = https://pkgs.omarchy.org/$arch\n' \
-            | as_root tee -a "$(pacman_conf_file)" >/dev/null
+    fpr="$(omarchy_key_fingerprint)"
+    if [ "$fpr" != "$OMARCHY_KEY_FPR" ]; then
+        die "fingerprint inesperada para la llave de Omarchy: '${fpr:-vacía}' (esperada $OMARCHY_KEY_FPR)"
+    fi
+    if ! pacman-key --list-keys "$OMARCHY_KEY" 2>/dev/null | grep -qE '\[[[:space:]]*full[[:space:]]*\]'; then
+        as_root pacman-key --lsign-key "$OMARCHY_KEY" \
+            || die "no se pudo firmar localmente la llave de Omarchy"
+    fi
+
+    conf="$(pacman_conf_file)"
+    if ! repo_enabled omarchy; then
+        msg "Agregando el repo [omarchy] a $conf…"
+        backup_file "$conf"
+        printf '\n[omarchy]\nSigLevel = %s\nServer = https://pkgs.omarchy.org/$arch\n' \
+            "$OMARCHY_SIGLEVEL" | as_root tee -a "$conf" >/dev/null
+    elif ! awk -v sl="$OMARCHY_SIGLEVEL" '
+        /^\[omarchy\]/ { inrepo=1; next }
+        /^\[/ { inrepo=0 }
+        inrepo && /^[[:space:]]*SigLevel/ { if ($0 ~ ("= *" sl "[[:space:]]*$")) ok=1 }
+        END { exit ok?0:1 }
+    ' "$conf"; then
+        msg "Corrigiendo SigLevel de [omarchy] en $conf…"
+        backup_file "$conf"
+        tmp="$(mktemp)"
+        awk '
+            /^\[omarchy\]/ { print; inrepo=1; next }
+            /^\[/ { inrepo=0; print; next }
+            inrepo && /^[[:space:]]*SigLevel/ { next }
+            { print }
+        ' "$conf" | awk -v sl="$OMARCHY_SIGLEVEL" '
+            /^\[omarchy\]/ { print; print "SigLevel = " sl; next }
+            { print }
+        ' > "$tmp"
+        as_root install -m 644 "$tmp" "$conf"
+        rm -f "$tmp"
     fi
 
     as_root pacman -Sy --noconfirm --disable-download-timeout \

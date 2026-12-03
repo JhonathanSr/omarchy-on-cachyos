@@ -48,6 +48,20 @@ else
     fi
 fi
 
+# Early KMS / module loading: Omarchy's stock nvidia.sh writes these. Keep
+# them in the CachyOS override too, without overwriting an existing config.
+if [ -n "$DRIVER" ]; then
+    as_root mkdir -p /etc/modprobe.d /etc/mkinitcpio.conf.d
+    if ! grep -q '^options nvidia_drm modeset=1' /etc/modprobe.d/nvidia.conf 2>/dev/null; then
+        printf 'options nvidia_drm modeset=1\n' \
+            | as_root tee /etc/modprobe.d/nvidia.conf >/dev/null
+    fi
+    if ! grep -q 'nvidia_uvm' /etc/mkinitcpio.conf.d/nvidia.conf 2>/dev/null; then
+        printf 'MODULES+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)\n' \
+            | as_root tee /etc/mkinitcpio.conf.d/nvidia.conf >/dev/null
+    fi
+fi
+
 # Utilidades de VA-API (diagnóstico: vainfo)
 as_root pacman -S --needed --noconfirm --disable-download-timeout libva-utils >/dev/null 2>&1 \
     || warn "no se pudo instalar libva-utils"

@@ -664,7 +664,8 @@ install_v4() {
     # Los configs de usuario vienen en /etc/skel: copiarlos a la home actual
     if [ -d /etc/skel ]; then
         msg "Copiando /etc/skel a $USER_HOME…"
-        as_user "$OMARCHY_USER_NAME" cp -af /etc/skel/. "$USER_HOME/" \
+        # -n: do not overwrite an existing user file on a re-run.
+        as_user "$OMARCHY_USER_NAME" cp -an /etc/skel/. "$USER_HOME/" \
             || aviso "no se pudo copiar /etc/skel"
     fi
 
@@ -709,10 +710,16 @@ MKEOF
     as_root chown -R sddm:sddm /var/lib/sddm 2>/dev/null || true
 
     as_root mkdir -p /etc/sddm.conf.d
-    printf '[Autologin]\nUser=%s\nSession=omarchy.desktop\n' "$OMARCHY_USER_NAME" \
-        | as_root tee /etc/sddm.conf.d/autologin.conf > /dev/null
+    if root_is_encrypted; then
+        printf '[Autologin]\nUser=%s\nSession=omarchy.desktop\n' "$OMARCHY_USER_NAME" \
+            | as_root tee /etc/sddm.conf.d/autologin.conf > /dev/null
+        ok "SDDM con autologin para $OMARCHY_USER_NAME (FDE detectado)"
+    else
+        aviso "sin FDE/LUKS: autologin de SDDM desactivado; se pedirá login"
+        as_root rm -f /etc/sddm.conf.d/autologin.conf
+        ok "SDDM con login normal para $OMARCHY_USER_NAME"
+    fi
     as_root systemctl enable sddm.service 2>/dev/null || true
-    ok "SDDM con autologin para $OMARCHY_USER_NAME (omarchy.desktop)"
 
     # --- Guards de actualización ---
     msg ""
